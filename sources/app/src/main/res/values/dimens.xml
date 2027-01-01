@@ -24,8 +24,10 @@
     <dimen name="tile_width_px">440px</dimen> <!-- Kachelbreite -->
     <dimen name="tile_height_px">248px</dimen> <!-- Kachelhöhe -->
     <dimen name="tile_title_size">13sp</dimen>
-    <!-- 4 x 3 view: four large tiles only fit side by side with a narrower gap. -->
-    <dimen name="wide_grid_spacing_px">24px</dimen>
+    <!-- 4 x 3 view: 4 * (416 + 48) = 1856. Swaying tiles need this gap, even beside the selected one. -->
+    <dimen name="wide_tile_width_px">416px</dimen>
+    <dimen name="wide_tile_height_px">234px</dimen>
+    <dimen name="wide_grid_spacing_px">48px</dimen>
     <!-- 4 x 4 view: exactly 75 % of the sizes above, so 4 * (330 + 30) = 3 * (440 + 40). -->
     <dimen name="compact_tile_width_px">330px</dimen>
     <dimen name="compact_tile_height_px">186px</dimen>

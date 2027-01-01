@@ -13,8 +13,8 @@ enum GridMode {
             R.dimen.compact_tile_height_px, R.dimen.compact_grid_spacing_px,
             R.dimen.compact_title_bar_height_px, R.dimen.compact_tile_title_size,
             R.dimen.narrow_tab_side_padding_px, false),
-    /** The large tiles in four columns with narrow gaps: 4 * (440 + 24) = 1856 pixels wide. */
-    WIDE("4x3", 4, R.string.tile_view_wide, R.dimen.tile_width_px, R.dimen.tile_height_px,
+    /** Almost full-size tiles in four columns: 4 * (416 + 48) = 1856 pixels wide. */
+    WIDE("4x3", 4, R.string.tile_view_wide, R.dimen.wide_tile_width_px, R.dimen.wide_tile_height_px,
             R.dimen.wide_grid_spacing_px, R.dimen.title_bar_height_px, R.dimen.tile_title_size,
             R.dimen.tab_side_padding_px, true),
     /** 4 x 4 small tiles. They fill exactly the same 1440 x 864 pixels as the 3 x 3 view. */

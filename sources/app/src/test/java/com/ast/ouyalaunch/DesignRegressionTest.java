@@ -189,8 +189,45 @@ public class DesignRegressionTest {
         verifyRaster(GridMode.TALL, 3, 4, 1080);
     }
 
-    @Test public void fourByThreeKeepsTheLargeTilesInFourColumns() throws Exception {
+    @Test public void fourByThreeFitsFourLargeTilesInARow() throws Exception {
         verifyRaster(GridMode.WIDE, 4, 3, 1856);
+    }
+
+    /** The selected tile must not touch its neighbours in the widest view, however they sway. */
+    @Test public void swayingTilesNeverOverlapInTheWideView() {
+        int columns = GridMode.WIDE.columns, width = GridMode.WIDE.tileWidth(context.getResources());
+        int height = GridMode.WIDE.tileHeight(context.getResources());
+        int gap = GridMode.WIDE.spacing(context.getResources());
+        float[] a = new float[3], b = new float[3];
+        double side = gap, below = gap;
+        for (float time = 0; time < 900; time += .1f) for (int tile = 0; tile < 16; tile++) {
+            TileSway.at(time, tile % columns, tile / columns, tile, a);
+            for (int edge = -1; edge <= 1; edge += 2) for (int selected = 0; selected < 2; selected++) {
+                float scaleA = selected == 0 ? AppAdapter.FOCUS_SCALE : 1f, scaleB = selected == 1 ? AppAdapter.FOCUS_SCALE : 1f;
+                if (tile % columns < columns - 1) {
+                    TileSway.at(time, tile % columns + 1, tile / columns, tile + 1, b);
+                    side = Math.min(side, gap + width + corner(b, width, height, -1, edge, scaleB)[0]
+                            - corner(a, width, height, 1, edge, scaleA)[0]);
+                }
+                TileSway.at(time, tile % columns, tile / columns + 1, tile + columns, b);
+                below = Math.min(below, gap + height + corner(b, width, height, edge, -1, scaleB)[1]
+                        - corner(a, width, height, edge, 1, scaleA)[1]);
+            }
+        }
+        assertTrue("Side by side: " + side, side > 0);
+        assertTrue("One below the other: " + below, below > 0);
+    }
+
+    /** Screen position of a tile corner relative to the tile's centre, as android.graphics.Camera draws it. */
+    private static double[] corner(float[] sway, int width, int height, int right, int down, float scale) {
+        double yaw = Math.toRadians(sway[0]), pitch = Math.toRadians(sway[1]), roll = Math.toRadians(sway[2]);
+        double x = right * width / 2.0 * scale, y = down * height / 2.0 * scale;
+        double rolledX = x * Math.cos(roll) - y * Math.sin(roll), rolledY = x * Math.sin(roll) + y * Math.cos(roll);
+        double depth = -rolledX * Math.sin(yaw);
+        double turnedY = rolledY * Math.cos(pitch) - depth * Math.sin(pitch);
+        depth = rolledY * Math.sin(pitch) + depth * Math.cos(pitch);
+        double distance = AppTileView.VIEWER_DISTANCE * width, zoom = distance / (distance + depth);
+        return new double[] {rolledX * Math.cos(yaw) * zoom, turnedY * zoom};
     }
 
     @Test public void viewsAreOfferedInTheRequestedOrderAndTheWideOneHidesTheHelp() throws Exception {
@@ -211,8 +248,8 @@ public class DesignRegressionTest {
     }
 
     private void verifyRaster(GridMode mode, int columns, int rows, int rowWidth) throws Exception {
-        int width = mode == GridMode.WIDE ? 440 : 330, height = mode == GridMode.WIDE ? 248 : 186;
-        int gap = mode == GridMode.WIDE ? 24 : 30;
+        int width = mode == GridMode.WIDE ? 416 : 330, height = mode == GridMode.WIDE ? 234 : 186;
+        int gap = mode == GridMode.WIDE ? 48 : 30;
         ActivityController<MainActivity> owner = start(new DesignSettings(mode, false));
         MainActivity activity = owner.get();
         try {
@@ -245,6 +282,12 @@ public class DesignRegressionTest {
             assertEquals(rows * columns, focused(activity));
             assertEquals(columns, grid.findFirstCompletelyVisibleItemPosition());
             assertEquals("Row raster", 6, grid.getDecoratedTop(grid.findViewByPosition(columns)));
+            for (int i = 0; i < recycler.getChildCount(); i++) {
+                View tile = recycler.getChildAt(i);
+                int row = recycler.getChildAdapterPosition(tile) / columns;
+                assertEquals("Only whole rows of the page are drawn, row " + row, row < 1 || row > rows,
+                        ((RowAlignedRecyclerView) recycler).isOutsidePage(tile));
+            }
         } finally { owner.pause().stop().destroy(); }
     }
 

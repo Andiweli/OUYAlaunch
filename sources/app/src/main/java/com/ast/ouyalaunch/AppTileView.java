@@ -9,7 +9,7 @@ import android.widget.FrameLayout;
 /** One grid tile. While it sways it is drawn as a single texture with soft edges. */
 public final class AppTileView extends FrameLayout {
     /** Distance of the viewer in tile widths; smaller values exaggerate the perspective. */
-    private static final float VIEWER_DISTANCE = 1.35f;
+    static final float VIEWER_DISTANCE = 1.35f;
     private boolean swaying;
 
     public AppTileView(Context context, AttributeSet attrs) { super(context, attrs); }

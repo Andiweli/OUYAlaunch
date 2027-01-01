@@ -3,6 +3,7 @@ package com.ast.ouyalaunch;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.util.AttributeSet;
+import android.view.View;
 import androidx.recyclerview.widget.RecyclerView;
 
 /** A fixed-tile viewport whose scrollable height is an exact number of tile rows. */
@@ -56,12 +57,23 @@ public final class RowAlignedRecyclerView extends RecyclerView {
         canvas.restoreToCount(saved);
     }
 
+    /** Swaying tiles of the next row would otherwise push their corners into the resting page. */
+    @Override public boolean drawChild(Canvas canvas, View child, long drawingTime) {
+        if (getScrollState() == SCROLL_STATE_IDLE && isOutsidePage(child)) return false;
+        return super.drawChild(canvas, child, drawingTime);
+    }
+
+    /** RecyclerView keeps some tiles attached beyond the whole rows that form the page. */
+    boolean isOutsidePage(View child) {
+        return child.getTop() >= getHeight() - getPaddingBottom() || child.getBottom() <= getPaddingTop();
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         super.onMeasure(widthSpec, heightSpec);
         // The XML gives this view an exact, weighted height. Account for any system
         // bars using that real measured height, not nominal 1080p/display metrics.
         // At 1080p: 878 - 6 - 8 = 864 = 3 * (248 + 40) = 4 * (186 + 30); 4 x 3 leaves
-        // 878 - 6 - 3 * (248 + 24) = 56.
+        // 878 - 6 - 3 * (234 + 48) = 26.
         // Keeping the remainder at the BOTTOM preserves the 26 px top tile inset.
         int bottom = GridRowGeometry.bottomPadding(getMeasuredHeight(), getPaddingTop(), rowHeight);
         if (getPaddingBottom() != bottom) {
