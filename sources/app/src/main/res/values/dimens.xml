@@ -8,6 +8,8 @@
     <dimen name="header_logo_height_px">60px</dimen>
     <dimen name="header_action_width_px">100px</dimen>
     <dimen name="title_bar_height_px">50px</dimen> <!-- Höhe Tabs -->
+    <dimen name="tab_side_padding_px">32px</dimen>
+    <dimen name="narrow_tab_side_padding_px">16px</dimen>
     <dimen name="tab_right_padding">40dp</dimen>
     <!-- The visible gap between both rows and columns, in physical pixels. -->
     <dimen name="grid_spacing_px">40px</dimen>
@@ -21,4 +23,17 @@
     <dimen name="grid_side_padding_px">120px</dimen>
     <dimen name="tile_width_px">440px</dimen> <!-- Kachelbreite -->
     <dimen name="tile_height_px">248px</dimen> <!-- Kachelhöhe -->
+    <dimen name="tile_title_size">13sp</dimen>
+    <!-- 4 x 3 view: four large tiles only fit side by side with a narrower gap. -->
+    <dimen name="wide_grid_spacing_px">24px</dimen>
+    <!-- 4 x 4 view: exactly 75 % of the sizes above, so 4 * (330 + 30) = 3 * (440 + 40). -->
+    <dimen name="compact_tile_width_px">330px</dimen>
+    <dimen name="compact_tile_height_px">186px</dimen>
+    <dimen name="compact_grid_spacing_px">30px</dimen>
+    <!-- The title shrinks less than the tile to stay readable from the sofa. -->
+    <dimen name="compact_title_bar_height_px">42px</dimen>
+    <dimen name="compact_tile_title_size">11sp</dimen>
+    <!-- Size of ouyalaunch_help.png, made for the lower left corner of a 1920 x 1080 screen. -->
+    <dimen name="help_width_px">244px</dimen>
+    <dimen name="help_height_px">304px</dimen>
 </resources>

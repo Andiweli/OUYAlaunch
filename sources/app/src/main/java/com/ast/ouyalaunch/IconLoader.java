@@ -21,6 +21,8 @@ import java.util.Set;
 /** One decoder: visible work first, then nearby rows, then one bounded next-tab window. */
 final class IconLoader {
     private static final int MAX_PREFETCH = 9;
+    // One complete predicted page, which is up to 4 x 4 tiles in the compact view.
+    private static final int MAX_PAGE_PREFETCH = 16;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Job> queue = new ArrayDeque<>();
     private final Map<String, Job> jobs = new HashMap<>();
@@ -133,7 +135,7 @@ final class IconLoader {
         if (closed || paused || !prefetchEnabled) return;
         tabPrefetch.clear();
         // At most half the LRU for one predicted page; no increased heap/cache budget.
-        int limit = Math.min(MAX_PREFETCH, budget / 2 / (BitmapTools.WIDTH * BitmapTools.HEIGHT * 4));
+        int limit = Math.min(MAX_PAGE_PREFETCH, budget / 2 / (BitmapTools.WIDTH * BitmapTools.HEIGHT * 4));
         int start = Math.max(0, first);
         int end = (int) Math.min(entries.size(), (long) start + Math.max(0, Math.min(count, limit)));
         for (int i = start; i < end; i++) addPrefetch(tabPrefetch, entries.get(i).iconPath);

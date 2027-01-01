@@ -286,7 +286,8 @@ public class CompactCategoryDialogRegressionTest {
             DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
             sizing = CategoryDialogSizing.forDisplay(metrics.widthPixels, metrics.heightPixels,
                     metrics.density, metrics.scaledDensity);
-            dialog = CategoryDialog.show(activity, CategorySettings.defaults(), updated -> {});
+            dialog = CategoryDialog.show(activity, CategorySettings.defaults(), DesignSettings.defaults(),
+                    result -> result.onPicked(null, null), (names, look) -> {});
             Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
 

@@ -1,5 +1,5 @@
 
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.ast.ouyalaunch.AppTileView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="@dimen/tile_width_px"
     android:layout_height="@dimen/tile_height_px"
     android:focusable="true"
@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:paddingLeft="8dp"
             android:textColor="@color/white"
-            android:textSize="13sp"
+            android:textSize="@dimen/tile_title_size"
             android:singleLine="true"
             android:ellipsize="end"/>
     </LinearLayout>
@@ -41,4 +41,4 @@
         android:alpha="0"
         android:focusable="false"
         android:clickable="false" />
-</FrameLayout>
+</com.ast.ouyalaunch.AppTileView>

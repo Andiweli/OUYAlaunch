@@ -7,6 +7,7 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.PorterDuff;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
@@ -16,7 +17,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
@@ -48,6 +48,12 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final int[] WIFI_ICONS = { R.drawable.ic_wifi_0, R.drawable.ic_wifi_1,
             R.drawable.ic_wifi_2, R.drawable.ic_wifi_3, R.drawable.ic_wifi_4 };
+    /** Swaps the two logo colours: orange #FF2B00 becomes white and white becomes orange. */
+    private static final ColorMatrixColorFilter SELECTED_LOGO = new ColorMatrixColorFilter(new float[] {
+            0, 0, 0, 0, 255,
+            0, 0, -212 / 255f, 0, 255,
+            0, 0, -1, 0, 255,
+            0, 0, 0, 1, 0});
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable networkUpdate = new Runnable() {
         @Override public void run() {
@@ -56,7 +62,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
             handler.postDelayed(this, 15000L);
         }
     };
-    private RecyclerView recycler;
+    private RowAlignedRecyclerView recycler;
     private ControllerGridLayoutManager grid;
     private View overlayLoading;
     private SlidingTabLayout tabContainer;
@@ -67,10 +73,17 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private ImageView imgNetworkStatus;
     private ImageView imgHeaderSettings;
     private ImageView imgHeaderApps;
+    private View headerLogoAction;
+    private ImageView headerLogo;
     private View headerSettingsAction;
     private View headerAppsAction;
     private View headerNetworkAction;
     private ImageView background;
+    private ImageView help;
+    private static final int PICK_IMAGE = 1;
+    /** The open settings dialog waits for this answer while an image is being chosen. */
+    private ImagePicker.Result pendingImage;
+    private androidx.appcompat.app.AlertDialog imageDialog;
     private boolean uiResourcesReleased;
     private boolean pageNeedsReload = true;
     private int deferredTab = -1;
@@ -83,6 +96,9 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private final String[] tabFocus = new String[GENRES.size()];
     private final int[] tabFirstVisible = new int[GENRES.size()];
     private CategorySettings categories = CategorySettings.defaults();
+    private DesignSettings design = DesignSettings.defaults();
+    private SpacingDecoration spacing;
+    private TileWobbler wobbler;
     private androidx.appcompat.app.AlertDialog categoryDialog;
     private androidx.appcompat.app.AlertDialog actionDialog;
     private boolean preparingPage;
@@ -92,8 +108,6 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private boolean pageEntering;
     private final Runnable warmNextPage = this::prefetchNextTab;
     private boolean stoppedSincePause = true;
-    private long pausedAt;
-    private boolean showCategoriesOnResume;
     private int currentTab;
     private int focusGeneration;
     private int networkIcon;
@@ -102,7 +116,9 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private boolean destroyed;
     private boolean resumed;
     private boolean launchPending;
-    private boolean upperBarNavigation;
+    /** Where the controller cursor is: tabs/tiles, the logo (L2) or the three system icons (R2). */
+    private enum Zone { TILES, LOGO, SYSTEM }
+    private Zone zone = Zone.TILES;
     private int headerActionIndex;
     private boolean l2Pressed, r2Pressed, triggerChord;
 
@@ -115,6 +131,9 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         tabsBar = findViewById(R.id.tabs_bar);
         tabViewport = findViewById(R.id.tab_scroll);
         background = findViewById(R.id.bg);
+        help = findViewById(R.id.help);
+        headerLogoAction = findViewById(R.id.header_logo_action);
+        headerLogo = findViewById(R.id.header_logo);
         headerSettingsAction = findViewById(R.id.header_settings_action);
         headerAppsAction = findViewById(R.id.header_apps_action);
         headerNetworkAction = findViewById(R.id.header_network_action);
@@ -125,11 +144,14 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         imgHeaderSettings.setColorFilter(headerIconTint, PorterDuff.Mode.SRC_IN);
         imgHeaderApps.setColorFilter(headerIconTint, PorterDuff.Mode.SRC_IN);
         imgNetworkStatus.setColorFilter(headerIconTint, PorterDuff.Mode.SRC_IN);
+        headerLogoAction.setOnClickListener(view -> showLauncherSettings());
         headerSettingsAction.setOnClickListener(view -> openAndroidSettings());
         headerAppsAction.setOnClickListener(view -> openAppsSettings());
         headerNetworkAction.setOnClickListener(view -> openInternetSettings());
         updateHeaderActionBackgrounds();
         dataStore = new DataStore(this);
+        // A tiny file: reading it now avoids a flash of the wrong backdrop and tile view.
+        design = DesignSettings.load(this);
         for (int i = 0; i < GENRES.size(); i++) {
             tabLists.add(new ArrayList<>());
             tabDirty[i] = true;
@@ -140,16 +162,23 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
             }
         }
         if (state != null) currentTab = Math.max(0, Math.min(GENRES.size() - 1, state.getInt("tab", 0)));
-        grid = new ControllerGridLayoutManager(this, 3);
+        grid = new ControllerGridLayoutManager(this, design.gridMode.columns);
         recycler.setPreserveFocusAfterLayout(false);
         recycler.setLayoutManager(grid);
         recycler.setHasFixedSize(true);
         recycler.setItemAnimator(null);
         // Keep a few rows, not 30 bitmap-holding tile views. Tune on real hardware if needed.
         recycler.setItemViewCacheSize(12);
-        recycler.addItemDecoration(new SpacingDecoration(getResources().getDimensionPixelSize(R.dimen.grid_spacing_px)));
+        spacing = new SpacingDecoration(design.gridMode.spacing(getResources()));
+        recycler.addItemDecoration(spacing);
+        recycler.setRows(design.gridMode);
         adapter = new AppAdapter(this, this);
+        adapter.setGridMode(design.gridMode);
+        adapter.setSwaying(design.wobblyTiles);
+        adapter.setZoomTiles(design.zoomTiles);
         recycler.setAdapter(adapter);
+        wobbler = new TileWobbler(recycler, adapter);
+        wobbler.setEnabled(design.wobblyTiles);
         recycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(RecyclerView view, int dx, int dy) {
                 if (!canPrefetch()) return;
@@ -160,7 +189,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         recycler.post(() -> ensureGridFitsFixedTiles(grid));
         // Also runs after row attachment, density-dependent grid fitting and tab edits.
         // Only changed margins request a layout; focus scaling never moves the tabs.
-        headerLayoutListener = this::alignTabsWithGrid;
+        headerLayoutListener = () -> { alignTabsWithGrid(); scaleHelp(); };
         recycler.getViewTreeObserver().addOnGlobalLayoutListener(headerLayoutListener);
         setupTabs();
         startLoading(false);
@@ -180,7 +209,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
             title.setMaxWidth(Math.round(240 * getResources().getDisplayMetrics().density));
             title.setVisibility(categories.enabled(i) ? View.VISIBLE : View.GONE);
             title.setTextAppearance(this, R.style.TabText);
-            title.setPadding(32, 0, 32, 0);
+            int padding = design.gridMode.tabPadding(getResources());
+            title.setPadding(padding, 0, padding, 0);
             title.setGravity(Gravity.CENTER);
             title.setOnClickListener(view -> selectTab(index));
             // Keep each label's original natural width and padding, then share spare
@@ -189,14 +219,14 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
             tabContainer.addView(title);
         }
-        View.OnLongClickListener editCategories = view -> { showCategorySettings(); return true; };
+        View.OnLongClickListener editCategories = view -> { showLauncherSettings(); return true; };
         findViewById(R.id.header).setOnLongClickListener(editCategories);
         tabsBar.setOnLongClickListener(editCategories);
         updateTabBackgrounds();
     }
 
     private void updateTabBackgrounds() {
-        if (upperBarNavigation) {
+        if (zone != Zone.TILES) {
             for (int i = 0; i < tabContainer.getChildCount(); i++) {
                 tabContainer.getChildAt(i).setSelected(false);
             }
@@ -214,35 +244,35 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     }
 
     private void updateHeaderActionBackgrounds() {
-        if (headerSettingsAction == null || headerAppsAction == null || headerNetworkAction == null) return;
         int selected = getResources().getColor(R.color.gray_selected);
-        headerSettingsAction.setBackgroundColor(upperBarNavigation && headerActionIndex == 0
-                ? selected : Color.TRANSPARENT);
-        headerAppsAction.setBackgroundColor(upperBarNavigation && headerActionIndex == 1
-                ? selected : Color.TRANSPARENT);
-        headerNetworkAction.setBackgroundColor(upperBarNavigation && headerActionIndex == 2
-                ? selected : Color.TRANSPARENT);
+        headerLogoAction.setBackgroundColor(zone == Zone.LOGO ? selected : Color.TRANSPARENT);
+        // The orange logo would vanish on the orange cursor, so it turns white like the icons.
+        if (zone == Zone.LOGO) headerLogo.setColorFilter(SELECTED_LOGO);
+        else headerLogo.clearColorFilter();
+        View[] actions = {headerSettingsAction, headerAppsAction, headerNetworkAction};
+        for (int i = 0; i < actions.length; i++) {
+            actions[i].setBackgroundColor(zone == Zone.SYSTEM && headerActionIndex == i
+                    ? selected : Color.TRANSPARENT);
+        }
     }
 
-    /** L2/R2 switches the controller cursor between the category strip and the upper actions. */
-    private void toggleNavigationBar() {
-        upperBarNavigation = !upperBarNavigation;
-        if (upperBarNavigation) {
-            // The page/tab itself stays untouched while the synthetic cursor is upstairs.
-            // Entering the upper bar still starts on the cogwheel as before.
-            headerActionIndex = 0;
-            updateHeaderActionBackgrounds();
-            updateTabBackgrounds();
-            return;
-        }
-
-        // Returning from the system-action bar must restore the tab that was open before
-        // the toggle. Do not call selectTab(firstVisible): that used to jump to Favorites.
+    /**
+     * L2 moves the controller cursor to the logo, R2 to the system icons. The same trigger
+     * returns to the tiles; the other trigger changes directly to the other header side.
+     */
+    private void toggleZone(Zone wanted) {
+        zone = zone == wanted ? Zone.TILES : wanted;
+        // The page/tab itself stays untouched while the synthetic cursor is upstairs.
+        // Entering the system icons still starts on the cogwheel as before.
+        if (zone == Zone.SYSTEM) headerActionIndex = 0;
+        // Returning must restore the tab that was open before the toggle. Do not call
+        // selectTab(firstVisible): that used to jump to Favorites.
         updateHeaderActionBackgrounds();
         updateTabBackgrounds();
     }
 
     private void moveHeaderAction(int direction) {
+        if (zone != Zone.SYSTEM) return; // The logo is the only entry on its side.
         int next = Math.max(0, Math.min(2, headerActionIndex + direction));
         if (next == headerActionIndex) return;
         headerActionIndex = next;
@@ -250,7 +280,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     }
 
     private void activateHeaderAction() {
-        if (headerActionIndex == 0) openAndroidSettings();
+        if (zone == Zone.LOGO) showLauncherSettings();
+        else if (headerActionIndex == 0) openAndroidSettings();
         else if (headerActionIndex == 1) openAppsSettings();
         else openInternetSettings();
     }
@@ -296,7 +327,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                 Log.w("OUYAlaunch", "Could not open settings action " + action, firstError);
             }
         }
-        Toast.makeText(this, R.string.settings_launch_failed, Toast.LENGTH_SHORT).show();
+        Messages.show(this, R.string.settings_launch_failed, Toast.LENGTH_SHORT);
     }
 
     private void keepSelectedTabVisible() {
@@ -343,6 +374,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                 cancelPageReveal();
                 resetPagePresentation(1f);
                 updateTabBackgrounds();
+                updateWobble();
                 restoreFocus(tabFocus[currentTab], tabFirstVisible[currentTab]);
             }
             return;
@@ -378,6 +410,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         requestedTab = index;
         cancelPageReveal();
         resetPagePresentation(0f);
+        updateWobble();
         updateTabBackgrounds();
         // Let the hidden grid and moving header reach the screen before preparing the page.
         recycler.postOnAnimation(() -> preparePage(index, initial, ticket, startTranslationX));
@@ -415,8 +448,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                 - getResources().getDimensionPixelSize(R.dimen.header_height_px)
                 - getResources().getDimensionPixelSize(R.dimen.header_divider_height_px)
                 - getResources().getDimensionPixelSize(R.dimen.tabs_bar_height_px);
-        int row = getResources().getDimensionPixelSize(R.dimen.tile_height_px)
-                + getResources().getDimensionPixelSize(R.dimen.grid_spacing_px);
+        int row = design.gridMode.rowHeight(getResources());
         int focus = -1;
         String savedFocus = tabFocus[index];
         if (savedFocus != null) for (int i = 0; i < entries.size(); i++) {
@@ -471,6 +503,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
             pageNeedsReload = false;
             requestedTab = -1;
             overlayLoading.setVisibility(View.GONE);
+            updateWobble();
             if (!resumed) {
                 // A page finishing in the background must not resume partly translated.
                 resetPagePresentation(1f);
@@ -568,6 +601,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         resetPagePresentation(1f);
         adapter.cancelPreparation();
         scanInProgress = true;
+        updateWobble();
         if (loaded) rememberTab();
         overlayLoading.setVisibility(View.VISIBLE);
         adapter.setImagesActive(false);
@@ -582,6 +616,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         DataStore.execute(() -> {
             try {
                 final CategorySettings preferences = CategorySettings.load(context);
+                final DesignSettings look = DesignSettings.load(context);
                 List<AppEntry> entries = snapshot != null ? snapshot : store.load();
                 if (manualScan || entries == null) {
                     if (entries == null) entries = new ArrayList<>();
@@ -595,6 +630,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                     target.allApps = result;
                     Arrays.fill(target.tabDirty, true);
                     target.categories = preferences;
+                    target.applyDesign(look);
                     if (!preferences.enabled(target.currentTab)) target.currentTab = preferences.firstVisible();
                     target.updateCategoryTabs();
                     target.loaded = true;
@@ -619,7 +655,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                     target.adapter.setImagesActive(target.resumed && !target.uiResourcesReleased);
                     if (target.loaded && !target.uiResourcesReleased) target.presentPage(target.currentTab, true);
                     else if (!target.uiResourcesReleased) target.resetPagePresentation(1f);
-                    if (target.resumed) Toast.makeText(target, R.string.load_failed, Toast.LENGTH_LONG).show();
+                    if (target.resumed) Messages.show(target, R.string.load_failed, Toast.LENGTH_LONG);
                 });
             }
         });
@@ -635,7 +671,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                 MAIN.post(() -> {
                     MainActivity target = owner.get();
                     if (target != null && !target.destroyed) {
-                        Toast.makeText(target, R.string.save_failed, Toast.LENGTH_LONG).show();
+                        Messages.show(target, R.string.save_failed, Toast.LENGTH_LONG);
                     }
                 });
             }
@@ -676,26 +712,141 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         prefetchAfterEntrance();
     }
 
-    private void showCategorySettings() {
+    /**
+     * Take over the design choices. Returns true if the tile raster changed; the caller then
+     * has to present the page again, because its tiles and row positions have other sizes.
+     */
+    private boolean applyDesign(DesignSettings settings) {
+        GridMode previous = design.gridMode;
+        adapter.setSwaying(settings.wobblyTiles);
+        wobbler.setEnabled(settings.wobblyTiles);
+        adapter.setZoomTiles(settings.zoomTiles);
+        String oldBackground = design.activeBackground(), newBackground = settings.activeBackground();
+        boolean otherBackdrop = oldBackground == null ? newBackground != null : !oldBackground.equals(newBackground);
+        if (settings.gridMode != previous && loaded) rememberTab();
+        design = settings;
+        if (otherBackdrop && !uiResourcesReleased) {
+            background.setImageDrawable(null);
+            restoreBackground();
+        } else updateHelp();
+        if (settings.gridMode == previous) return false;
+        GridMode mode = settings.gridMode;
+        recycler.stopScroll();
+        grid.cancelPendingControllerFocus();
+        // Pixel offsets belong to the old raster. The first visible game and the focused
+        // game of every tab are kept and select the matching row of the new raster.
+        Arrays.fill(tabScroll, null);
+        spacing.setSpace(mode.spacing(getResources()));
+        recycler.setRows(mode);
+        grid.setSpanCount(mode.columns);
+        adapter.setGridMode(mode);
+        int padding = mode.tabPadding(getResources());
+        for (int i = 0; i < tabContainer.getChildCount(); i++) {
+            tabContainer.getChildAt(i).setPadding(padding, 0, padding, 0);
+        }
+        recycler.invalidateItemDecorations();
+        ensureGridFitsFixedTiles(grid);
+        return true;
+    }
+
+    private void applyLauncherSettings(CategorySettings names, DesignSettings look) {
+        boolean newRaster = applyDesign(look);
+        applyCategories(names);
+        if (!newRaster || !loaded || scanInProgress) return;
+        int page = deferredTab >= 0 ? deferredTab : (requestedTab >= 0 ? requestedTab : currentTab);
+        presentPage(page, true);
+    }
+
+    /** Tiles sway only on a page that is really on screen. */
+    private void updateWobble() {
+        wobbler.setVisible(resumed && loaded && !scanInProgress && !uiResourcesReleased
+                && !preparingPage && !destroyed);
+    }
+
+    private void showLauncherSettings() {
         if (!loaded || scanInProgress || preparingPage || destroyed) return;
         if (categoryDialog != null && categoryDialog.isShowing()) return;
         resetButtons();
-        categoryDialog = CategoryDialog.show(this, categories, settings -> {
-            if (!destroyed) applyCategories(settings);
+        categoryDialog = CategoryDialog.show(this, categories, design, this::pickImage, (names, look) -> {
+            if (!destroyed) applyLauncherSettings(names, look);
         });
-        categoryDialog.setOnDismissListener(dialog -> { categoryDialog = null; resetButtons(); });
+        categoryDialog.setOnDismissListener(dialog -> {
+            categoryDialog = null;
+            pendingImage = null;
+            resetButtons();
+            // A picture that was chosen but not saved is not needed any more.
+            Context context = getApplicationContext();
+            String used = design.backgroundFile;
+            DataStore.execute(() -> CustomBackground.deleteUnused(context, used));
+        });
     }
 
-    @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        // Some OUYA firmware sends the middle button to HOME instead of delivering a key.
-        // Only handle a HOME re-entry from the already visible launcher, never return from a game.
-        if (intent != null && Intent.ACTION_MAIN.equals(intent.getAction())
-                && intent.hasCategory(Intent.CATEGORY_HOME)
-                && (resumed || (!stoppedSincePause && SystemClock.uptimeMillis() - pausedAt < 1500))) {
-            showCategoriesOnResume = true;
-            if (resumed) { showCategoriesOnResume = false; showCategorySettings(); }
+    /** OUYA and other old versions get the built-in browser, newer ones the system's file picker. */
+    private void pickImage(ImagePicker.Result result) {
+        if (android.os.Build.VERSION.SDK_INT < 23) {
+            List<ImageBrowser.Entry> storages = ImageBrowser.storages(this);
+            if (storages.isEmpty()) {
+                Messages.show(this, R.string.no_storage, Toast.LENGTH_LONG);
+                result.onPicked(null, null);
+                return;
+            }
+            imageDialog = ImageBrowser.show(this, storages, image -> {
+                imageDialog = null;
+                if (image == null) result.onPicked(null, null);
+                else importImage(result, image.getName(), context -> CustomBackground.importFile(context, image));
+            });
+            return;
         }
+        pendingImage = result;
+        String[] types = {"image/jpeg", "image/png"};
+        for (String action : new String[] {Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT}) {
+            try {
+                startActivityForResult(new Intent(action).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES, types), PICK_IMAGE);
+                return;
+            } catch (RuntimeException error) { Log.w("OUYAlaunch", "No picker for " + action, error); }
+        }
+        pendingImage = null;
+        Messages.show(this, R.string.no_image_picker, Toast.LENGTH_LONG);
+        result.onPicked(null, null);
+    }
+
+    @Override protected void onActivityResult(int request, int code, @Nullable Intent data) {
+        super.onActivityResult(request, code, data);
+        if (request != PICK_IMAGE || pendingImage == null) return;
+        ImagePicker.Result result = pendingImage;
+        pendingImage = null;
+        android.net.Uri image = code == RESULT_OK && data != null ? data.getData() : null;
+        if (image == null) result.onPicked(null, null);
+        else importImage(result, displayName(image), context -> CustomBackground.importUri(context, image));
+    }
+
+    private String displayName(android.net.Uri image) {
+        try (android.database.Cursor row = getContentResolver().query(image,
+                new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (row != null && row.moveToFirst() && row.getString(0) != null) return row.getString(0);
+        } catch (RuntimeException error) { Log.w("OUYAlaunch", "No name for the picked image", error); }
+        return image.getLastPathSegment() == null ? "" : image.getLastPathSegment();
+    }
+
+    private interface ImageImport { String run(Context context) throws java.io.IOException; }
+
+    private void importImage(ImagePicker.Result result, String name, ImageImport source) {
+        Context context = getApplicationContext();
+        result.onLoading();
+        DataStore.execute(() -> {
+            String stored = null;
+            int failure = R.string.background_failed;
+            try { stored = source.run(context); }
+            catch (CustomBackground.UnsupportedImageException error) { failure = R.string.background_unsupported; }
+            catch (java.io.IOException | RuntimeException error) { Log.w("OUYAlaunch", "Cannot use image", error); }
+            final String file = stored;
+            final int message = failure;
+            MAIN.post(() -> {
+                if (file == null) Messages.show(context, message, Toast.LENGTH_LONG);
+                result.onPicked(file, file == null ? null : name);
+            });
+        });
     }
 
     @Override public void onAppLaunch(AppEntry requested) {
@@ -722,7 +873,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         } catch (Exception error) {
             launchPending = false;
             Log.w("OUYAlaunch", "Cannot launch " + entry.packageName, error);
-            Toast.makeText(this, R.string.launch_failed, Toast.LENGTH_SHORT).show();
+            Messages.show(this, R.string.launch_failed, Toast.LENGTH_SHORT);
         }
     }
 
@@ -874,7 +1025,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         }
         int key = event.getKeyCode();
         if (key == KeyEvent.KEYCODE_MENU || key == KeyEvent.KEYCODE_BUTTON_MODE || key == KeyEvent.KEYCODE_HOME) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) showCategorySettings();
+            // The OUYA button deliberately does nothing here. Consuming it also prevents
+            // Android from generating a fallback key for it.
             return true;
         }
         if (scanInProgress) return true;
@@ -886,8 +1038,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         boolean first = down && event.getRepeatCount() == 0;
 
         if (triggerKey) {
-            // A single L2 or R2 toggles bars on release. Holding both keeps the old
-            // manual-rescan shortcut without causing two unwanted bar toggles.
+            // A single L2 (logo) or R2 (system icons) acts on release. Holding both keeps the
+            // old manual-rescan shortcut without moving the cursor twice.
             if (first) {
                 if (key == KeyEvent.KEYCODE_BUTTON_L2) l2Pressed = true;
                 else r2Pressed = true;
@@ -901,7 +1053,9 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                 boolean wasChord = triggerChord;
                 if (key == KeyEvent.KEYCODE_BUTTON_L2) l2Pressed = false;
                 else r2Pressed = false;
-                if (wasPressed && !wasChord && !event.isCanceled()) toggleNavigationBar();
+                if (wasPressed && !wasChord && !event.isCanceled()) {
+                    toggleZone(key == KeyEvent.KEYCODE_BUTTON_L2 ? Zone.LOGO : Zone.SYSTEM);
+                }
                 if (!l2Pressed && !r2Pressed) triggerChord = false;
             }
             return true;
@@ -910,13 +1064,13 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         if (key == KeyEvent.KEYCODE_BUTTON_L1 || key == KeyEvent.KEYCODE_BUTTON_R1) {
             if (first) {
                 int direction = key == KeyEvent.KEYCODE_BUTTON_L1 ? -1 : 1;
-                if (upperBarNavigation) moveHeaderAction(direction);
+                if (zone != Zone.TILES) moveHeaderAction(direction);
                 else selectTab(categories.neighbor(requestedTab >= 0 ? requestedTab : currentTab, direction));
             }
             return true;
         }
 
-        if (upperBarNavigation) {
+        if (zone != Zone.TILES) {
             if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 if (first) moveHeaderAction(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
                 return true;
@@ -983,13 +1137,43 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         restoreBackground();
     }
 
+    /** "Show help": the button help lies above every backdrop and below the tiles. */
+    private void updateHelp() {
+        boolean visible = design.showHelp && !design.gridMode.coversHelp && !uiResourcesReleased;
+        if (!visible) help.setImageDrawable(null);
+        else if (help.getDrawable() == null) help.setImageResource(R.drawable.ouyalaunch_help);
+        // The grey texts are made for the dark built-in backdrop; own pictures may be bright.
+        help.setBackgroundResource(design.activeBackground() != null ? R.color.tab_background : 0);
+        help.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    /** The help was drawn for 1920 x 1080; other screens keep its share of the picture. */
+    private void scaleHelp() {
+        View root = (View) help.getParent();
+        if (destroyed || root == null || root.getWidth() <= 0 || root.getHeight() <= 0) return;
+        float scale = Math.min(root.getWidth() / 1920f, root.getHeight() / 1080f);
+        int width = Math.round(getResources().getDimensionPixelSize(R.dimen.help_width_px) * scale);
+        int height = Math.round(getResources().getDimensionPixelSize(R.dimen.help_height_px) * scale);
+        ViewGroup.LayoutParams size = help.getLayoutParams();
+        if (size.width == width && size.height == height) return;
+        size.width = width;
+        size.height = height;
+        help.setLayoutParams(size);
+    }
+
     /** Own the large backdrop directly, not through a shared drawable resource cache. */
     private void restoreBackground() {
-        if (background == null || background.getDrawable() != null) return;
+        if (background == null) return;
+        updateHelp();
+        if (background.getDrawable() != null) return;
+        if (design.activeBackground() != null) {
+            Bitmap own = CustomBackground.load(this, design.activeBackground());
+            if (own != null) { background.setImageBitmap(own); return; }
+        }
         try {
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            options.inScaled = false; // bg.png is nodpi; preserve its original pixels/centerCrop.
+            options.inScaled = false; // bg.jpg is nodpi; preserve its original pixels/centerCrop.
             background.setImageBitmap(BitmapFactory.decodeResource(getResources(), R.drawable.bg, options));
         } catch (RuntimeException | OutOfMemoryError error) {
             // Keep the existing black root rather than crashing under game-exit memory pressure.
@@ -1013,6 +1197,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         deferredTab = requestedTab >= 0 ? requestedTab : currentTab;
         uiResourcesReleased = true;
         pageNeedsReload = true;
+        updateWobble();
         ++pageGeneration;
         ++focusGeneration;
         preparingPage = false;
@@ -1025,6 +1210,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         root.setAlpha(1f);
         adapter.releaseUiMemory();
         background.setImageDrawable(null);
+        updateHelp();
         // Views/data/row state stay intact. No bitmap.recycle() on displayed/shared
         // pixels, no forced GC and no process kill; Android reclaims unreachable memory.
     }
@@ -1049,11 +1235,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
                 restoreFocus(tabFocus[currentTab], Math.max(0, grid.findFirstVisibleItemPosition()));
             } else if (!loaded) resetPagePresentation(1f);
         }
+        updateWobble();
         refreshGenreNames(this);
-        if (showCategoriesOnResume) {
-            showCategoriesOnResume = false;
-            handler.post(this::showCategorySettings);
-        }
         handler.removeCallbacks(networkUpdate);
         networkUpdate.run();
     }
@@ -1061,8 +1244,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     @Override protected void onPause() {
         resumed = false;
         cancelPrefetch();
-        pausedAt = SystemClock.uptimeMillis();
         stoppedSincePause = false;
+        updateWobble();
         resetButtons();
         handler.removeCallbacks(networkUpdate);
         if (loaded) rememberTab();
@@ -1111,6 +1294,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
 
     @Override protected void onDestroy() {
         destroyed = true;
+        updateWobble();
         if (headerLayoutListener != null) {
             recycler.getViewTreeObserver().removeOnGlobalLayoutListener(headerLayoutListener);
             headerLayoutListener = null;
@@ -1118,6 +1302,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         cancelPageReveal();
         resetPagePresentation(1f);
         pageGeneration++;
+        if (imageDialog != null) imageDialog.dismiss();
         if (categoryDialog != null) categoryDialog.dismiss();
         if (actionDialog != null) actionDialog.dismiss();
         handler.removeCallbacksAndMessages(null);
@@ -1138,8 +1323,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         int contentWidth = Math.max(0, recycler.getWidth()
                 - recycler.getPaddingLeft() - recycler.getPaddingRight());
         if (contentWidth == 0) return;
-        int tileWidth = getResources().getDimensionPixelSize(R.dimen.tile_width_px);
-        int halfSpacing = getResources().getDimensionPixelSize(R.dimen.grid_spacing_px) / 2;
+        int tileWidth = design.gridMode.tileWidth(getResources());
+        int halfSpacing = design.gridMode.spacing(getResources()) / 2;
         // The grid and tabsBar are siblings in main_content; these are bar-local coordinates.
         int gridLeft = recycler.getLeft() - tabsBar.getLeft();
         int left = gridLeft + recycler.getPaddingLeft() + halfSpacing;
@@ -1171,8 +1356,8 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private void ensureGridFitsFixedTiles(GridLayoutManager glm) {
         if (recycler == null || glm == null) return;
 
-        final int tileW = getResources().getDimensionPixelSize(R.dimen.tile_width_px);
-        final int spacing = getResources().getDimensionPixelSize(R.dimen.grid_spacing_px);
+        final int tileW = design.gridMode.tileWidth(getResources());
+        final int spacing = design.gridMode.spacing(getResources());
         View parent = recycler.getParent() instanceof View ? (View) recycler.getParent() : null;
         final int screenW = parent != null && parent.getWidth() > 0 ? parent.getWidth()
                 : getResources().getDisplayMetrics().widthPixels;
@@ -1185,7 +1370,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         int contentW = Math.max(0, rvWidth - paddingLeft - paddingRight);
 
         int span = glm.getSpanCount();
-        if (span <= 0) span = 3;
+        if (span <= 0) span = design.gridMode.columns;
 
         // A fixed-width tile must occupy exactly tileW + spacing pixels per span.
         // Merely checking that it fits leaves unused span width on some densities/API
@@ -1210,7 +1395,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
 
         // Use the actual content-parent width (excluding any system UI), not stale grid margins.
         // (recycler.getWidth() kann hier noch die alten dp-Margins berücksichtigen -> führt sonst zu 2 Spalten + Linksversatz)
-        int desiredSpan = 3;
+        int desiredSpan = design.gridMode.columns;
         while (desiredSpan > 1) {
             int needed = desiredSpan * (tileW + spacing);
             if (needed <= screenW) break;

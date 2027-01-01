@@ -191,15 +191,20 @@ public class IconAndSettingsRegressionTest {
         assertTrue(CategorySettings.load(context).enabled(6));
     }
 
-    @Test public void ouyaMenuOpensEditorAndSavedChoicesUpdateTabs() throws Exception {
+    @Test public void logoOpensEditorAndSavedChoicesUpdateTabs() throws Exception {
         new DataStore(context).save(Collections.emptyList());
         org.robolectric.android.controller.ActivityController<MainActivity> controller =
                 org.robolectric.Robolectric.buildActivity(MainActivity.class).setup().visible();
         MainActivity activity = controller.get();
         try {
             await(() -> activity.findViewById(R.id.overlay_loading).getVisibility() == android.view.View.GONE);
-            activity.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,
-                    android.view.KeyEvent.KEYCODE_MENU));
+            // Since 2.0 the OUYA button has no function; L2 selects the logo and O opens it.
+            for (int key : new int[] {android.view.KeyEvent.KEYCODE_MENU,
+                    android.view.KeyEvent.KEYCODE_BUTTON_L2, android.view.KeyEvent.KEYCODE_BUTTON_A}) {
+                assertNull(org.robolectric.shadows.ShadowDialog.getLatestDialog());
+                activity.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key));
+                activity.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, key));
+            }
             android.app.Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
             assertNotNull(dialog);
             assertTrue(dialog.isShowing());

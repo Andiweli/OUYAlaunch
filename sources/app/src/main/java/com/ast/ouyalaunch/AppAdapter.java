@@ -19,7 +19,9 @@ import java.util.WeakHashMap;
 public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
     // Match the original unfocused tile size; enlarging every tile narrows the visible gaps.
     private static final float NORMAL_SCALE = 1.0f;
-    private static final float FOCUS_SCALE = 1.1f;
+    /** "Zoom tiles": all other tiles step back while the selected one keeps its size. */
+    static final float ZOOM_NORMAL_SCALE = .88f;
+    static final float FOCUS_SCALE = 1.1f;
     private final LayoutInflater inflater;
     private final OnAppClickListener listener;
     private final IconLoader icons = new IconLoader();
@@ -27,6 +29,9 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
     private List<AppEntry> data = new ArrayList<>();
     private String selectedPackage;
     private boolean imagesActive = true;
+    private GridMode gridMode = GridMode.LARGE;
+    private boolean swaying;
+    private float normalScale = NORMAL_SCALE;
     private int prefetchFirst = Integer.MIN_VALUE, prefetchDirection;
 
     public interface OnAppClickListener {
@@ -71,11 +76,42 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
         notifyDataSetChanged();
     }
 
+    /** Tiles of another size are separate view types, so no pool can hand out a wrong size. */
+    void setGridMode(GridMode mode) {
+        if (gridMode == mode) return;
+        gridMode = mode;
+        notifyDataSetChanged();
+    }
+
+    void setSwaying(boolean value) {
+        swaying = value;
+        for (VH holder : holders) holder.tile.setSwaying(value);
+    }
+
+    void setZoomTiles(boolean value) {
+        float scale = value ? ZOOM_NORMAL_SCALE : NORMAL_SCALE;
+        if (normalScale == scale) return;
+        normalScale = scale;
+        for (VH holder : holders) {
+            if (holder.itemView.hasFocus()) continue;
+            holder.itemView.animate().cancel();
+            holder.itemView.setScaleX(scale);
+            holder.itemView.setScaleY(scale);
+        }
+    }
+
+    /** Includes cached and pooled tiles that are not attached right now. */
+    void resetTileRotation() { for (VH holder : holders) holder.tile.resetRotation(); }
+
+    @Override public int getItemViewType(int position) { return gridMode.ordinal(); }
+
     private static boolean same(String a, String b) { return a == null ? b == null : a.equals(b); }
 
     @NonNull @Override public VH onCreateViewHolder(@NonNull ViewGroup parent, int type) {
         VH holder = new VH(inflater.inflate(R.layout.item_app, parent, false));
         holders.add(holder);
+        holder.applySize(GridMode.values()[type]);
+        holder.tile.setSwaying(swaying);
         holder.itemView.setOnFocusChangeListener((view, focused) -> {
             if (focused) {
                 AppEntry entry = entryFor(holder);
@@ -84,8 +120,8 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
             view.animate().cancel();
             // An overlay border avoids background-padding/layout changes on every focus move.
             holder.border.setAlpha(focused ? 1f : 0f);
-            view.animate().scaleX(focused ? FOCUS_SCALE : NORMAL_SCALE)
-                    .scaleY(focused ? FOCUS_SCALE : NORMAL_SCALE)
+            view.animate().scaleX(focused ? FOCUS_SCALE : normalScale)
+                    .scaleY(focused ? FOCUS_SCALE : normalScale)
                     .setDuration(focused ? 120 : 150).start();
         });
         holder.itemView.setOnKeyListener((view, key, event) -> {
@@ -121,8 +157,8 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
         boolean focused = holder.itemView.hasFocus();
         if (focused) selectedPackage = entry.packageName;
         holder.border.setAlpha(focused ? 1f : 0f);
-        holder.itemView.setScaleX(focused ? FOCUS_SCALE : NORMAL_SCALE);
-        holder.itemView.setScaleY(focused ? FOCUS_SCALE : NORMAL_SCALE);
+        holder.itemView.setScaleX(focused ? FOCUS_SCALE : normalScale);
+        holder.itemView.setScaleY(focused ? FOCUS_SCALE : normalScale);
         // Cache hits also bind immediately while paused; misses wait for the worker to resume.
         icons.load(holder.img, holder.path);
     }
@@ -135,8 +171,8 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
     @Override public void onViewRecycled(@NonNull VH holder) {
         holder.itemView.animate().cancel();
         holder.border.setAlpha(0f);
-        holder.itemView.setScaleX(NORMAL_SCALE);
-        holder.itemView.setScaleY(NORMAL_SCALE);
+        holder.itemView.setScaleX(normalScale);
+        holder.itemView.setScaleY(normalScale);
         IconLoader.clear(holder.img);
         holder.path = null;
         super.onViewRecycled(holder);
@@ -189,8 +225,8 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
         } else for (VH holder : holders) {
             holder.itemView.animate().cancel();
             boolean focused = holder.itemView.hasFocus();
-            holder.itemView.setScaleX(focused ? FOCUS_SCALE : NORMAL_SCALE);
-            holder.itemView.setScaleY(focused ? FOCUS_SCALE : NORMAL_SCALE);
+            holder.itemView.setScaleX(focused ? FOCUS_SCALE : normalScale);
+            holder.itemView.setScaleY(focused ? FOCUS_SCALE : normalScale);
             holder.border.setAlpha(focused ? 1f : 0f);
         }
     }
@@ -218,15 +254,30 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
     }
 
     public static class VH extends RecyclerView.ViewHolder {
+        final AppTileView tile;
         final ImageView img;
         final TextView title;
         final View border;
         String path;
         VH(View view) {
             super(view);
+            tile = (AppTileView) view;
             img = view.findViewById(R.id.img);
             title = view.findViewById(R.id.title);
             border = view.findViewById(R.id.focus_border);
+        }
+
+        void applySize(GridMode mode) {
+            android.content.res.Resources resources = itemView.getResources();
+            ViewGroup.LayoutParams size = itemView.getLayoutParams();
+            size.width = mode.tileWidth(resources);
+            size.height = mode.tileHeight(resources);
+            itemView.setLayoutParams(size);
+            View bar = (View) title.getParent();
+            ViewGroup.LayoutParams barSize = bar.getLayoutParams();
+            barSize.height = mode.titleBarHeight(resources);
+            bar.setLayoutParams(barSize);
+            title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, mode.titleSize(resources));
         }
     }
 }

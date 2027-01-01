@@ -1,12 +1,13 @@
 package com.ast.ouyalaunch;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.util.AttributeSet;
 import androidx.recyclerview.widget.RecyclerView;
 
 /** A fixed-tile viewport whose scrollable height is an exact number of tile rows. */
 public final class RowAlignedRecyclerView extends RecyclerView {
-    private final int rowHeight;
+    private int rowHeight, rowGap;
     private boolean snapping;
     private final Runnable settleRows = this::snapRows;
 
@@ -14,8 +15,8 @@ public final class RowAlignedRecyclerView extends RecyclerView {
     public RowAlignedRecyclerView(Context context, AttributeSet attrs) { this(context, attrs, 0); }
     public RowAlignedRecyclerView(Context context, AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        rowHeight = getResources().getDimensionPixelSize(R.dimen.tile_height_px)
-                + getResources().getDimensionPixelSize(R.dimen.grid_spacing_px);
+        rowHeight = GridMode.LARGE.rowHeight(getResources());
+        rowGap = GridMode.LARGE.spacing(getResources());
         addOnScrollListener(new OnScrollListener() {
             @Override public void onScrollStateChanged(RecyclerView view, int state) {
                 removeCallbacks(settleRows);
@@ -33,11 +34,34 @@ public final class RowAlignedRecyclerView extends RecyclerView {
         });
     }
 
+    /** The viewport always shows whole rows of this view's tiles. */
+    void setRows(GridMode mode) {
+        int height = mode.rowHeight(getResources()), gap = mode.spacing(getResources());
+        if (rowHeight == height && rowGap == gap) return;
+        rowHeight = height;
+        rowGap = gap;
+        requestLayout();
+    }
+
+    /**
+     * Padding is not clipped so that the selected tile may stand out. If whole rows leave a
+     * larger rest at the bottom (4 x 3), the next row must not stay half visible in it.
+     */
+    @Override protected void dispatchDraw(Canvas canvas) {
+        int limit = getHeight() - getPaddingBottom() + rowGap / 2;
+        if (limit >= getHeight()) { super.dispatchDraw(canvas); return; }
+        int saved = canvas.save();
+        canvas.clipRect(0, 0, getWidth(), limit);
+        super.dispatchDraw(canvas);
+        canvas.restoreToCount(saved);
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         super.onMeasure(widthSpec, heightSpec);
         // The XML gives this view an exact, weighted height. Account for any system
         // bars using that real measured height, not nominal 1080p/display metrics.
-        // At 1080p: 878 - 6 - 8 = 864 = 3 * (248 + 40).
+        // At 1080p: 878 - 6 - 8 = 864 = 3 * (248 + 40) = 4 * (186 + 30); 4 x 3 leaves
+        // 878 - 6 - 3 * (248 + 24) = 56.
         // Keeping the remainder at the BOTTOM preserves the 26 px top tile inset.
         int bottom = GridRowGeometry.bottomPadding(getMeasuredHeight(), getPaddingTop(), rowHeight);
         if (getPaddingBottom() != bottom) {

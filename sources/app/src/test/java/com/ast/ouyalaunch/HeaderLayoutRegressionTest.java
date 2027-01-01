@@ -60,14 +60,17 @@ public class HeaderLayoutRegressionTest {
             assertEquals(0xFFFF2B00, ((ColorDrawable) divider.getBackground()).getColor());
             assertEquals(0xAA000000, ((ColorDrawable) header.getBackground()).getColor());
             assertEquals(0xAA000000, ((ColorDrawable) tabs.getBackground()).getColor());
-            assertSame(header, logo.getParent());
-            assertSame(header, network.getParent());
+            // Both sit in their own selectable action areas; compare in header coordinates.
+            View logoArea = (View) logo.getParent();
+            View networkArea = (View) network.getParent();
+            assertSame(activity.findViewById(R.id.header_logo_action), logoArea);
+            assertSame(activity.findViewById(R.id.header_network_action), networkArea);
             assertEquals(215, logo.getWidth());
             assertEquals(60, logo.getHeight());
             assertEquals(16, logo.getLeft());
             assertEquals(100, logo.getTop() + logo.getBottom());
             assertEquals(100, network.getTop() + network.getBottom());
-            assertEquals(30, header.getWidth() - network.getRight());
+            assertEquals(30, header.getWidth() - networkArea.getRight());
             assertEquals(64, network.getWidth());
             assertEquals(64, network.getHeight());
             assertEquals(0f, network.getRotation(), 0f);

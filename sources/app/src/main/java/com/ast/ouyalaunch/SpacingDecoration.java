@@ -6,8 +6,9 @@ import android.view.View;
 import androidx.recyclerview.widget.RecyclerView;
 
 public class SpacingDecoration extends RecyclerView.ItemDecoration {
-    private final int space;
+    private int space;
     public SpacingDecoration(int spacePx) { this.space = spacePx; }
+    void setSpace(int spacePx) { this.space = spacePx; }
     @Override
     public void getItemOffsets(Rect outRect, View view, RecyclerView parent, RecyclerView.State state) {
         // Preserve the full gap even if its pixel size is odd: no lost row pixel.

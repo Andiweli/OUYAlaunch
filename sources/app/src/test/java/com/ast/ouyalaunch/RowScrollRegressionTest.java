@@ -30,9 +30,9 @@ public class RowScrollRegressionTest {
         org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16));
     }
 
-    @Test public void versionStaysAtRequested190AndCode20() {
-        assertEquals(20, BuildConfig.VERSION_CODE);
-        assertEquals("1.9.0", BuildConfig.VERSION_NAME);
+    @Test public void versionStaysAtRequested200AndCode21() {
+        assertEquals(21, BuildConfig.VERSION_CODE);
+        assertEquals("2.0.0", BuildConfig.VERSION_NAME);
     }
 
     @Test public void controllerRowsAnimateThenSettleAtTheSameTopInset() {
