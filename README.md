@@ -23,6 +23,7 @@ It focuses on a clean, OUYA-styled UI, fast navigation with the OUYA controller 
 - 🎨 **OUYA-styled, clean UI**
   - Color scheme and layout designed specifically for the OUYA.
   - Custom buttons and logos drawn for a cohesive console look.
+  - Optional "wobbly" game tiles.
 
 - ⚡ **Fast and lightweight**
   - Optimized for the OUYA’s Android 4.1.2 base.
@@ -39,18 +40,25 @@ It focuses on a clean, OUYA-styled UI, fast navigation with the OUYA controller 
 - ⭐ **Favorites and genre tabs**
   - Apps are organized into multiple tabs (Favorites + 6 genres).
   - By default, all newly detected apps land in the second tab **“Casual”**, so you can re-organize them at your own pace.
-
-- 🏷️ **Configurable genre names**
   - Rename all genre tabs via OUYA-button config overlay.
-  - You can de/select your needed tabs too!
+
+- 🏷️ **Optional settings**
+  - Choose from a 3x3, 3x4, 4x3 or 4x4 tile layout.
+  - New "wobbly" grid-tiles, zoom tiles and custom background.
+  - Enable or disable the button help bottom left.
 
 ---
 
 ## 🖼 Screenshot
 
-![OUYAlaunch – favorites & genre tabs](https://github.com/user-attachments/assets/3970fbbf-0d41-4a02-a4bc-386e7c488619)
+<img width="1920" height="1080" alt="ouyalaunch-201-1" src="https://github.com/user-attachments/assets/b9ce5be7-e68c-46c8-a402-4a155a5f42a6" />
 
-![OUYAlaunch - edit genre tabs](https://github.com/user-attachments/assets/b32a6002-e6b5-4e94-a778-e9e555dd2dfa)
+<img width="1920" height="1080" alt="ouyalaunch-201-2" src="https://github.com/user-attachments/assets/6e1a6a61-ac08-4a1a-a658-52ba3fda304b" />
+
+<img width="1920" height="1080" alt="ouyalaunch-201-3" src="https://github.com/user-attachments/assets/a0108d2f-a328-4fb3-9754-7a878f572522" />
+
+<img width="1920" height="1080" alt="ouyalaunch-201-4" src="https://github.com/user-attachments/assets/e0666553-a184-4738-8b28-98e60a631e96" />
+
 
 ---
 
