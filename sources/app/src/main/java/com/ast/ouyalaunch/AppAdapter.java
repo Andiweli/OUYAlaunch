@@ -247,6 +247,10 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.VH> {
     }
 
     public void trimMemory(boolean severe) { icons.trim(severe); }
+    public void resumePrefetch() {
+        prefetchFirst = Integer.MIN_VALUE;
+        icons.resumePrefetch();
+    }
     public void close() {
         icons.close();
         for (VH holder : holders) IconLoader.clear(holder.img);

@@ -54,6 +54,10 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
             0, 0, -212 / 255f, 0, 255,
             0, 0, -1, 0, 255,
             0, 0, 0, 1, 0});
+    /** Break for speculative loading after a memory warning. */
+    private static final long MEMORY_BREAK_MS = 5000L;
+    /** A complete 4 x 4 page with one more row, plus the offscreen cache. */
+    private static final int MAX_POOLED_TILES = 32;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable networkUpdate = new Runnable() {
         @Override public void run() {
@@ -107,6 +111,10 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private int lastTabDirection = 1;
     private boolean pageEntering;
     private final Runnable warmNextPage = this::prefetchNextTab;
+    private final Runnable endMemoryBreak = () -> {
+        adapter.resumePrefetch();
+        prefetchAfterEntrance();
+    };
     private boolean stoppedSincePause = true;
     private int currentTab;
     private int focusGeneration;
@@ -169,6 +177,11 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         recycler.setItemAnimator(null);
         // Keep a few rows, not 30 bitmap-holding tile views. Tune on real hardware if needed.
         recycler.setItemViewCacheSize(12);
+        // The default pool keeps only five tiles, so every tab change had to inflate the others
+        // again. Pooled tiles hold no bitmaps.
+        for (GridMode mode : GridMode.values()) {
+            recycler.getRecycledViewPool().setMaxRecycledViews(mode.ordinal(), MAX_POOLED_TILES);
+        }
         spacing = new SpacingDecoration(design.gridMode.spacing(getResources()));
         recycler.addItemDecoration(spacing);
         recycler.setRows(design.gridMode);
@@ -466,6 +479,18 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     private void cancelPrefetch() {
         handler.removeCallbacks(warmNextPage);
         adapter.cancelPrefetch();
+    }
+
+    /**
+     * The OUYA reports low memory now and then while the launcher is in front. Free the images
+     * at once, but warm up again after a short break: otherwise every tab change would have to
+     * wait for its images until the launcher is left and opened again.
+     */
+    private void freeImageMemory(boolean severe) {
+        cancelPrefetch();
+        adapter.trimMemory(severe);
+        handler.removeCallbacks(endMemoryBreak);
+        if (resumed) handler.postDelayed(endMemoryBreak, MEMORY_BREAK_MS);
     }
 
     private void prefetchAfterEntrance() {
@@ -1244,6 +1269,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
     @Override protected void onPause() {
         resumed = false;
         cancelPrefetch();
+        handler.removeCallbacks(endMemoryBreak); // onResume allows warming up again itself.
         stoppedSincePause = false;
         updateWobble();
         resetButtons();
@@ -1268,8 +1294,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
             // Some Android versions notify before onStop; release is idempotent.
             releaseUiResources();
         } else if (level != TRIM_MEMORY_UI_HIDDEN && level >= TRIM_MEMORY_RUNNING_LOW) {
-            cancelPrefetch();
-            adapter.trimMemory(level >= TRIM_MEMORY_RUNNING_CRITICAL);
+            freeImageMemory(level >= TRIM_MEMORY_RUNNING_CRITICAL);
         }
     }
 
@@ -1277,7 +1302,7 @@ public class MainActivity extends AppCompatActivity implements AppAdapter.OnAppC
         super.onLowMemory();
         if (adapter != null) {
             if (uiResourcesReleased || (stoppedSincePause && !resumed)) releaseUiResources();
-            else { cancelPrefetch(); adapter.trimMemory(true); }
+            else freeImageMemory(true);
         }
     }
 

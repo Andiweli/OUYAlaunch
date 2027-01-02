@@ -77,7 +77,8 @@ public class PageLoadingRegressionTest {
             assertEquals(1, Collections.frequency(d.seen, "tab10"));
             assertEquals(19, d.seen.size());
             assertNotNull(visible.getDrawable());
-            for (int i = 0; i < 9; i++) assertEquals("row" + i, d.seen.get(2 + i));
+            // The rest of the predicted page comes before further rows of the current one.
+            for (int i = 0; i < 9; i++) assertEquals("row" + i, d.seen.get(10 + i));
         } finally { d.release.countDown(); l.close(); }
     }
 
@@ -168,7 +169,16 @@ public class PageLoadingRegressionTest {
             assertEquals(expected, field(icons, "tabPrefetch"));
             assertEquals(0, ((RecyclerView)activity.findViewById(R.id.recycler)).getAdapter().getItemCount());
             assertEquals(1f, activity.findViewById(R.id.recycler).getAlpha(), .01f);
+            // A memory warning stops the warmup, but only for a short break.
+            activity.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL);
+            assertTrue(((Set<?>)field(icons, "tabPrefetch")).isEmpty());
+            invoke(activity, "prefetchNextTab");
+            assertTrue("No refill right after the warning", ((Set<?>)field(icons, "tabPrefetch")).isEmpty());
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6));
+            assertEquals("The next tab is warmed up again", expected, field(icons, "tabPrefetch"));
+            activity.onLowMemory();
             owner.pause(); paused = true;
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6));
             assertTrue(((Set<?>)field(icons, "tabPrefetch")).isEmpty());
         } finally {
             if (!paused) owner.pause();

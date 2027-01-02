@@ -247,6 +247,28 @@ public class DesignRegressionTest {
         } finally { owner.pause().stop().destroy(); }
     }
 
+    /** Inflating a page of new tiles on every tab change is a visible delay on the OUYA. */
+    @Test public void tabChangesReuseTheTilesOfTheLargestView() throws Exception {
+        ActivityController<MainActivity> owner = start(new DesignSettings(GridMode.COMPACT, true));
+        MainActivity activity = owner.get();
+        try {
+            java.util.Set<View> known = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            int[] keys = {KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L1};
+            for (int change = 0; change <= keys.length; change++) {
+                int created = 0;
+                for (int i = 0; i < recycler(activity).getChildCount(); i++) {
+                    if (known.add(recycler(activity).getChildAt(i))) created++;
+                }
+                assertTrue("A full page is shown", recycler(activity).getChildCount() >= 16);
+                if (change > 0) assertTrue("New tiles after tab change " + change + ": " + created, created <= 4);
+                if (change == keys.length) break;
+                press(activity, keys[change]);
+                awaitSettled(activity);
+                frames(activity, 24);
+            }
+        } finally { owner.pause().stop().destroy(); }
+    }
+
     private void verifyRaster(GridMode mode, int columns, int rows, int rowWidth) throws Exception {
         int width = mode == GridMode.WIDE ? 416 : 330, height = mode == GridMode.WIDE ? 234 : 186;
         int gap = mode == GridMode.WIDE ? 48 : 30;

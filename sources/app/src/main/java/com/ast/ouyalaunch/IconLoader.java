@@ -18,11 +18,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** One decoder: visible work first, then nearby rows, then one bounded next-tab window. */
+/** Two decoders: visible work first, then one bounded next-tab window, then nearby rows. */
 final class IconLoader {
     private static final int MAX_PREFETCH = 9;
     // One complete predicted page, which is up to 4 x 4 tiles in the compact view.
     private static final int MAX_PAGE_PREFETCH = 16;
+    private static final int WORKERS = 2;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<Job> queue = new ArrayDeque<>();
     private final Map<String, Job> jobs = new HashMap<>();
@@ -73,13 +74,17 @@ final class IconLoader {
 
     IconLoader() {
         this(path -> BitmapTools.decodeCachedPreview(() -> new FileInputStream(path)),
+                // On the OUYA (128 MB heap) this holds about 60 tiles: the current page with its
+                // next rows, the next tab and the previous one, even in the 4 x 4 view.
                 (int) Math.max(2L * 1024 * 1024,
-                        Math.min(24L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)));
+                        Math.min(32L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 4)), WORKERS);
     }
 
-    /** Package-private injection keeps queue/cancellation tests deterministic. */
-    IconLoader(Decoder decoder, int memoryBudget) {
-        if (decoder == null || memoryBudget <= 0) throw new IllegalArgumentException("Invalid decoder/budget");
+    /** Package-private injection; a single worker keeps queue/cancellation tests deterministic. */
+    IconLoader(Decoder decoder, int memoryBudget) { this(decoder, memoryBudget, 1); }
+
+    IconLoader(Decoder decoder, int memoryBudget, int workers) {
+        if (decoder == null || memoryBudget <= 0 || workers <= 0) throw new IllegalArgumentException("Invalid decoder/budget");
         this.decoder = decoder;
         budget = memoryBudget;
         cache = new LruCache<String, Bitmap>(budget) {
@@ -87,9 +92,11 @@ final class IconLoader {
                 return value.getRowBytes() * value.getHeight();
             }
         };
-        Thread worker = new Thread(this::work, "OUYAlaunch-icons");
-        worker.setPriority(Thread.MIN_PRIORITY);
-        worker.start();
+        for (int i = 0; i < workers; i++) {
+            Thread worker = new Thread(this::work, "OUYAlaunch-icons");
+            worker.setPriority(Thread.MIN_PRIORITY);
+            worker.start();
+        }
     }
 
     synchronized void load(ImageView view, String path) {
@@ -164,8 +171,9 @@ final class IconLoader {
                 it.remove();
             }
         }
-        appendPrefetch(rowPrefetch, speculative);
+        // A tab change needs a complete page at once; scrolling only needs one more row.
         appendPrefetch(tabPrefetch, speculative);
+        appendPrefetch(rowPrefetch, speculative);
         notifyAll();
     }
 
@@ -300,6 +308,9 @@ final class IconLoader {
         }
     }
 
+    /** Ends the break after a memory warning; without this nothing would be warmed up any more. */
+    synchronized void resumePrefetch() { prefetchEnabled = !closed && !uiReleased; }
+
     synchronized void close() {
         closed = true;
         invalidate();
@@ -307,21 +318,32 @@ final class IconLoader {
     }
 
     private void work() {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        int priority = android.os.Process.THREAD_PRIORITY_BACKGROUND;
+        android.os.Process.setThreadPriority(priority);
         while (true) {
             final Job job;
+            final int wanted;
             synchronized (this) {
                 while (!closed && (paused || queue.isEmpty())) {
                     try { wait(); } catch (InterruptedException ignored) { }
                 }
                 if (closed) return;
                 job = queue.removeFirst();
+                // Nothing scrolls while a hidden page waits for its images, so those may use the
+                // foreground share of the CPU. Everything else stays behind the animations.
+                wanted = awaiting.contains(job.path)
+                        ? android.os.Process.THREAD_PRIORITY_DEFAULT + android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE
+                        : android.os.Process.THREAD_PRIORITY_BACKGROUND;
+            }
+            if (wanted != priority) {
+                android.os.Process.setThreadPriority(wanted);
+                priority = wanted;
             }
             decodeAndPost(job);
         }
     }
 
-    // Keep decoded pixels out of the long-lived worker's waiting stack frame.
+    // Keep decoded pixels out of the long-lived workers' waiting stack frames.
     private void decodeAndPost(Job job) {
         Bitmap bitmap = null;
         try {

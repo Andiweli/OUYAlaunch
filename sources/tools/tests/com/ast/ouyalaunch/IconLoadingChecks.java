@@ -26,7 +26,9 @@ public final class IconLoadingChecks {
     private static int assertions;
     public static void main(String[] args) throws Exception {
         visiblePageDoesNotWaitForOffscreenRows();
-        bothPrefetchScopesSurviveAndRowsHavePriority();
+        bothPrefetchScopesSurviveAndNextTabHasPriority();
+        twoWorkersShareOnePageWithoutDuplicates();
+        previousTabStaysCachedInTheLargestView();
         visibleRequestPromotesPredictionWithoutDuplicateDecode();
         newPreparationDropsObsoleteSpeculation();
         replacedPreparationRejectsOldCallback();
@@ -39,7 +41,7 @@ public final class IconLoadingChecks {
         cachedPreviewOpensOnceAndKeepsPixels();
         legacyAndOversizedImagesKeepSafeFallback();
         corruptOrThrowingStreamsClose();
-        System.out.println("IconLoadingChecks: 14 scenarios, " + assertions + " assertions passed (HOST DOUBLES)");
+        System.out.println("IconLoadingChecks: 16 scenarios, " + assertions + " assertions passed (HOST DOUBLES)");
     }
 
     private static void visiblePageDoesNotWaitForOffscreenRows() throws Exception {
@@ -59,7 +61,7 @@ public final class IconLoadingChecks {
         } finally { l.close(); }
     }
 
-    private static void bothPrefetchScopesSurviveAndRowsHavePriority() throws Exception {
+    private static void bothPrefetchScopesSurviveAndNextTabHasPriority() throws Exception {
         GateDecoder d = new GateDecoder("block"); IconLoader l = loader(d);
         try {
             block(l, d);
@@ -68,10 +70,50 @@ public final class IconLoadingChecks {
             d.release.countDown(); idle(l);
             check(d.seen.size() == 19, "one blocking request plus nine rows plus nine next-tab icons");
             for (int i = 0; i < 9; i++) {
-                check(d.seen.get(1 + i).equals("row" + i), "nearby rows before next tab");
-                check(d.seen.get(10 + i).equals("tab" + (6 + i)), "saved next-tab window retained");
+                check(d.seen.get(1 + i).equals("tab" + (6 + i)), "saved next-tab window before nearby rows");
+                check(d.seen.get(10 + i).equals("row" + i), "nearby rows retained");
             }
         } finally { d.release.countDown(); l.close(); }
+    }
+
+    private static void twoWorkersShareOnePageWithoutDuplicates() throws Exception {
+        List<String> seen = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch together = new CountDownLatch(2); AtomicInteger ready = new AtomicInteger();
+        IconLoader l = new IconLoader(path -> {
+            seen.add(path); together.countDown();
+            if (!together.await(3, TimeUnit.SECONDS)) throw new IOException("second decoder never started");
+            return Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888);
+        }, 24 * 1024 * 1024, 2);
+        try {
+            List<AppEntry> page = entries("page", 16);
+            l.prepare(page, 0, 16, ready::incrementAndGet);
+            await(() -> ready.get() == 1); idle(l);
+            check(seen.size() == 16 && new java.util.HashSet<>(seen).size() == 16, "each image decoded exactly once");
+            check(ready.get() == 1, "page published once");
+            for (AppEntry entry : page) {
+                ImageView view = new ImageView(null); l.load(view, entry.iconPath);
+                check(view.getDrawable() != null, "no image lost between the decoders");
+            }
+        } finally { l.close(); }
+    }
+
+    /** 4 x 4 on the OUYA: this page with more rows, the next tab, and then back to the first page. */
+    private static void previousTabStaysCachedInTheLargestView() throws Exception {
+        AtomicInteger decoded = new AtomicInteger(), ready = new AtomicInteger();
+        IconLoader l = new IconLoader(path -> {
+            decoded.incrementAndGet();
+            return Bitmap.createBitmap(BitmapTools.WIDTH, BitmapTools.HEIGHT, Bitmap.Config.ARGB_8888);
+        }, 32 * 1024 * 1024, 2);
+        try {
+            l.prepare(entries("first", 30), 0, 16, ready::incrementAndGet); await(() -> ready.get() == 1);
+            l.prefetch(entries("first", 30), 16, 1); l.prefetchPage(entries("second", 30), 0, 16); idle(l);
+            check(decoded.get() == 41, "page, nine more tiles and the complete next page");
+            l.prepare(entries("second", 30), 0, 16, ready::incrementAndGet);
+            check(ready.get() == 2 && decoded.get() == 41, "next tab opens without decoding");
+            l.cancelPreparation(); l.prefetchPage(entries("third", 30), 0, 16); idle(l);
+            l.prepare(entries("first", 30), 0, 16, ready::incrementAndGet);
+            check(ready.get() == 3 && decoded.get() == 57, "previous tab opens without decoding");
+        } finally { l.close(); }
     }
 
     private static void visibleRequestPromotesPredictionWithoutDuplicateDecode() throws Exception {
@@ -129,6 +171,10 @@ public final class IconLoadingChecks {
             ImageView visible = new ImageView(null); l.load(visible, "tab0");
             await(() -> visible.getDrawable() != null); idle(l);
             check(d.seen.size() == 2, "foreground still works after trim");
+            l.resumePrefetch(); l.prefetchPage(entries("later", 9), 0, 9); idle(l);
+            check(d.seen.size() == 11, "next tab is warmed up again after the break");
+            l.setPaused(true); l.releaseUiMemory(); l.resumePrefetch(); l.prefetchPage(entries("hidden", 9), 0, 9); idle(l);
+            check(d.seen.size() == 11, "a hidden launcher never warms up");
         } finally { d.release.countDown(); l.close(); }
     }
 
